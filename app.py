@@ -1,0 +1,205 @@
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from flask import Flask, render_template, request
+from instagrapi import Client
+from instagrapi.exceptions import (
+    BadPassword,
+    ChallengeRequired,
+    LoginRequired,
+    PleaseWaitFewMinutes,
+    TwoFactorRequired,
+)
+
+app = Flask(__name__)
+
+PERIOD_CONFIG = {
+    "1m": {"label": "過去1か月", "days": 30, "limit": 80},
+    "6m": {"label": "過去半年", "days": 180, "limit": 160},
+    "1y": {"label": "過去1年", "days": 365, "limit": 240},
+    "all": {"label": "全期間", "days": None, "limit": 350},
+}
+
+
+def classify_message(msg):
+    item_type = (getattr(msg, "item_type", "") or "").lower()
+
+    if item_type == "text":
+        return "text"
+
+    if item_type in ("clip", "media_share", "felix_share"):
+        return "video"
+
+    if item_type in ("media", "raven_media"):
+        media_obj = getattr(msg, "media", None)
+        media_type = getattr(media_obj, "media_type", None) if media_obj else None
+        if media_type == 2:
+            return "video"
+        return None
+
+    if item_type == "video_call_event":
+        call_event = getattr(msg, "video_call_event", None)
+        action = ""
+        if isinstance(call_event, dict):
+            action = str(call_event.get("action", "")).lower()
+        elif call_event is not None:
+            action = str(getattr(call_event, "action", "")).lower()
+        if "end" in action:
+            return None
+        return "call"
+
+    return None
+
+
+def fetch_dm_ranking(
+    username,
+    password,
+    period="1m",
+    verification_code="",
+    include_groups=False,
+    thread_limit=15,
+):
+    cfg = PERIOD_CONFIG.get(period, PERIOD_CONFIG["1m"])
+    msg_limit = cfg["limit"]
+    days = cfg["days"]
+
+    cl = Client()
+    cl.delay_range = [1, 2]
+
+    if verification_code:
+        cl.login(username, password, verification_code=verification_code)
+    else:
+        cl.login(username, password)
+
+    my_id = str(cl.user_id)
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days) if days is not None else None
+
+    threads = cl.direct_threads(amount=thread_limit)
+    results = []
+
+    for thread in threads:
+        if thread.is_group and not include_groups:
+            continue
+
+        messages = cl.direct_messages(thread.id, amount=msg_limit)
+        seen_ids = set()
+        oldest_ts = None
+        cat_counts = Counter()
+        sent_by_me = 0
+        sent_by_other = 0
+
+        for msg in messages:
+            msg_key = getattr(msg, "id", None) or "{}-{}-{}".format(msg.user_id, msg.timestamp, msg.text)
+            if msg_key in seen_ids:
+                continue
+            seen_ids.add(msg_key)
+
+            ts = getattr(msg, "timestamp", None)
+            if ts is not None and ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            if ts is not None and (oldest_ts is None or ts < oldest_ts):
+                oldest_ts = ts
+
+            if cutoff is not None and (ts is None or ts < cutoff):
+                continue
+
+            category = classify_message(msg)
+            if category is None:
+                continue
+
+            cat_counts[category] += 1
+            if str(msg.user_id) == my_id:
+                sent_by_me += 1
+            else:
+                sent_by_other += 1
+
+        total = sent_by_me + sent_by_other
+        if total == 0:
+            continue
+
+        title = thread.thread_title
+        if not title and thread.users:
+            title = ", ".join(u.username for u in thread.users)
+        if not title:
+            title = "不明なユーザー"
+
+        reached_raw_limit = len(messages) >= msg_limit and len(seen_ids) >= msg_limit
+        hit_limit = reached_raw_limit and (
+            cutoff is None or (oldest_ts is not None and oldest_ts >= cutoff)
+        )
+
+        results.append({
+            "name": title,
+            "is_group": thread.is_group,
+            "total": total,
+            "hit_limit": hit_limit,
+            "me": sent_by_me,
+            "other": sent_by_other,
+            "my_pct": round((sent_by_me / total) * 100),
+            "other_pct": round((sent_by_other / total) * 100),
+            "text_count": cat_counts["text"],
+            "video_count": cat_counts["video"],
+            "call_count": cat_counts["call"],
+        })
+
+    results.sort(key=lambda x: x["total"], reverse=True)
+    return results
+
+
+@app.route("/", methods=["GET", "POST"])
+def index():
+    ranking = None
+    error = None
+    need_2fa = False
+    username = ""
+    include_groups = False
+    period = "1m"
+
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        verification_code = request.form.get("verification_code", "").strip()
+        include_groups = request.form.get("include_groups") == "on"
+        period = request.form.get("period", "1m")
+        if period not in PERIOD_CONFIG:
+            period = "1m"
+
+        if not username or not password:
+            error = "ユーザーネームとパスワードを入力してください。"
+        else:
+            try:
+                ranking = fetch_dm_ranking(
+                    username=username,
+                    password=password,
+                    period=period,
+                    verification_code=verification_code,
+                    include_groups=include_groups,
+                )
+            except TwoFactorRequired:
+                need_2fa = True
+                error = "2段階認証が有効です。認証アプリまたはSMSの6桁コードを入力して再実行してください。"
+            except BadPassword:
+                error = "ユーザーネームまたはパスワードが正しくありません。"
+            except ChallengeRequired:
+                error = "Instagram側で本人確認（チャレンジ）が要求されました。アプリ側でログイン承認してから再試行してください。"
+            except PleaseWaitFewMinutes:
+                error = "アクセスが集中して一時制限がかかっています。数分おいてから試してください。"
+            except LoginRequired:
+                error = "ログインに失敗しました。アカウントのセキュリティ設定を確認してください。"
+            except Exception as e:
+                error = "取得中にエラーが発生しました: {}".format(type(e).__name__)
+
+    return render_template(
+        "index.html",
+        ranking=ranking,
+        error=error,
+        need_2fa=need_2fa,
+        username=username,
+        include_groups=include_groups,
+        period=period,
+        period_label=PERIOD_CONFIG[period]["label"],
+    )
+
+
+if __name__ == "__main__":
+    app.run(debug=True)

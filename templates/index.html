@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Instagram DM ランキング</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+      background: #0f1117;
+      color: #f3f4f6;
+      padding: 20px 16px 48px;
+    }
+    .container { max-width: 480px; margin: 0 auto; }
+    h1 {
+      font-size: 1.5rem;
+      margin: 8px 0 6px;
+      background: linear-gradient(90deg, #f97316, #ec4899, #8b5cf6);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .sub { color: #9ca3af; font-size: 0.85rem; margin-bottom: 20px; }
+    .card {
+      background: #1a1d27;
+      border: 1px solid #2a2f3d;
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    label.field-label { display: block; font-size: 0.85rem; color: #d1d5db; margin-bottom: 6px; }
+    input[type="text"], input[type="password"] {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #374151;
+      background: #11131a;
+      color: #fff;
+      font-size: 1rem;
+      margin-bottom: 14px;
+    }
+    .period-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .period-option input {
+      display: none;
+    }
+    .period-option span {
+      display: block;
+      text-align: center;
+      padding: 10px 8px;
+      border-radius: 10px;
+      border: 1px solid #374151;
+      background: #11131a;
+      color: #9ca3af;
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .period-option input:checked + span {
+      border-color: #ec4899;
+      background: linear-gradient(90deg, rgba(236,72,153,0.22), rgba(139,92,246,0.22));
+      color: #fff;
+    }
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.9rem;
+      margin-bottom: 14px;
+      color: #d1d5db;
+    }
+    .submit-btn {
+      width: 100%;
+      padding: 13px;
+      border: none;
+      border-radius: 12px;
+      font-size: 1rem;
+      font-weight: 700;
+      color: #fff;
+      cursor: pointer;
+      background: linear-gradient(90deg, #ec4899, #8b5cf6);
+      margin-top: 4px;
+    }
+    .error {
+      background: #3f1d24;
+      border: 1px solid #ef4444;
+      color: #fecaca;
+      padding: 12px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      margin-bottom: 14px;
+    }
+    .result-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: #f472b6;
+      margin: 0 0 8px;
+    }
+    .rank-item {
+      padding: 14px 0;
+      border-bottom: 1px solid #2a2f3d;
+    }
+    .rank-item:last-child { border-bottom: none; }
+    .rank-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .rank-num { font-weight: 800; color: #f472b6; margin-right: 8px; }
+    .rank-name { font-weight: 600; word-break: break-all; }
+    .rank-count { font-weight: 700; font-size: 0.95rem; white-space: nowrap; }
+    .bar {
+      display: flex;
+      height: 8px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: #2a2f3d;
+      margin-bottom: 5px;
+    }
+    .bar-me { background: #8b5cf6; }
+    .bar-other { background: #ec4899; }
+    .ratio {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.75rem;
+      color: #9ca3af;
+      margin-bottom: 6px;
+    }
+    .breakdown {
+      display: flex;
+      gap: 10px;
+      font-size: 0.75rem;
+      color: #cbd5e1;
+      background: #131620;
+      padding: 6px 10px;
+      border-radius: 8px;
+    }
+    .loading { display: none; text-align: center; font-size: 0.85rem; color: #9ca3af; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Instagram DM Ranking</h1>
+    <p class="sub">テキストDM・動画共有・通話の回数を集計</p>
+
+    <div class="card">
+      {% if error %}
+        <div class="error">{{ error }}</div>
+      {% endif %}
+
+      <form method="POST" onsubmit="document.getElementById('loading').style.display='block';">
+        <label class="field-label">ユーザーネーム</label>
+        <input type="text" name="username" value="{{ username }}" placeholder="example_id" required>
+
+        <label class="field-label">パスワード</label>
+        <input type="password" name="password" placeholder="••••••••" required>
+
+        {% if need_2fa %}
+          <label class="field-label">2段階認証コード（6桁）</label>
+          <input type="text" name="verification_code" placeholder="123456">
+        {% endif %}
+
+        <label class="field-label">集計する期間</label>
+        <div class="period-grid">
+          <label class="period-option">
+            <input type="radio" name="period" value="1m" {% if period == '1m' %}checked{% endif %}>
+            <span>過去1か月</span>
+          </label>
+          <label class="period-option">
+            <input type="radio" name="period" value="6m" {% if period == '6m' %}checked{% endif %}>
+            <span>過去半年</span>
+          </label>
+          <label class="period-option">
+            <input type="radio" name="period" value="1y" {% if period == '1y' %}checked{% endif %}>
+            <span>過去1年</span>
+          </label>
+          <label class="period-option">
+            <input type="radio" name="period" value="all" {% if period == 'all' %}checked{% endif %}>
+            <span>全期間</span>
+          </label>
+        </div>
+
+        <label class="check">
+          <input type="checkbox" name="include_groups" {% if include_groups %}checked{% endif %}>
+          グループDMもランキングに含める
+        </label>
+
+        <button type="submit" class="submit-btn">ランキングを集計する</button>
+        <div id="loading" class="loading">集計中...（期間が長いほど時間がかかります）</div>
+      </form>
+    </div>
+
+    {% if ranking is not none %}
+      <div class="card">
+        <div class="result-title">{{ period_label }}のランキング</div>
+        {% if ranking %}
+          {% for item in ranking %}
+            <div class="rank-item">
+              <div class="rank-head">
+                <div>
+                  <span class="rank-num">#{{ loop.index }}</span>
+                  <span class="rank-name">{{ item.name }}</span>
+                </div>
+                <div class="rank-count">{{ item.total }}回{% if item.hit_limit %}+{% endif %}</div>
+              </div>
+              <div class="bar">
+                <div class="bar-me" style="width: {{ item.my_pct }}%;"></div>
+                <div class="bar-other" style="width: {{ item.other_pct }}%;"></div>
+              </div>
+              <div class="ratio">
+                <span>自分 {{ item.me }}回 ({{ item.my_pct }}%)</span>
+                <span>相手 {{ item.other }}回 ({{ item.other_pct }}%)</span>
+              </div>
+              <div class="breakdown">
+                <span>テキスト {{ item.text_count }}</span>
+                <span>動画共有 {{ item.video_count }}</span>
+                <span>通話 {{ item.call_count }}</span>
+              </div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <p class="sub" style="margin: 8px 0 0;">この期間のやり取りはありませんでした。</p>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+</body>
+</html>

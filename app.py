@@ -14,10 +14,10 @@ from instagrapi.exceptions import (
 app = Flask(__name__)
 
 PERIOD_CONFIG = {
-    "1m": {"label": "過去1か月", "days": 30, "limit": 1000},
-    "6m": {"label": "過去半年", "days": 180, "limit": 1000},
-    "1y": {"label": "過去1年", "days": 365, "limit": 1000},
-    "all": {"label": "全期間", "days": None, "limit": 1000},
+    "1m": {"label": "過去1か月", "days": 30, "limit": 150},
+    "6m": {"label": "過去半年", "days": 180, "limit": 300},
+    "1y": {"label": "過去1年", "days": 365, "limit": 500},
+    "all": {"label": "全期間", "days": None, "limit": 500},
 }
 
 
@@ -57,7 +57,7 @@ def fetch_dm_ranking(
     period="1m",
     verification_code="",
     include_groups=False,
-    thread_limit=10,
+    thread_limit=8,
 ):
     cfg = PERIOD_CONFIG.get(period, PERIOD_CONFIG["1m"])
     msg_limit = cfg["limit"]
@@ -65,7 +65,7 @@ def fetch_dm_ranking(
 
     start_time = time.monotonic()
     cl = Client()
-    cl.delay_range = [0.3, 0.7]
+    cl.delay_range = [0.8, 1.5]
 
     if verification_code:
         cl.login(username, password, verification_code=verification_code)
@@ -78,6 +78,7 @@ def fetch_dm_ranking(
 
     threads = cl.direct_threads(amount=thread_limit)
     results = []
+    thread_errors = []
 
     for thread in threads:
         if time.monotonic() - start_time > 85:
@@ -86,7 +87,22 @@ def fetch_dm_ranking(
         if thread.is_group and not include_groups:
             continue
 
-        messages = cl.direct_messages(thread.id, amount=msg_limit)
+        title = thread.thread_title
+        if not title and thread.users:
+            title = ", ".join(u.username for u in thread.users)
+        if not title:
+            title = "不明なユーザー"
+
+        try:
+            messages = cl.direct_messages(thread.id, amount=msg_limit)
+        except PleaseWaitFewMinutes:
+            raise
+        except Exception as thread_err:
+            err_msg = "{}: {}".format(type(thread_err).__name__, str(thread_err)[:120])
+            print("[SKIP] {} -> {}".format(title, err_msg), flush=True)
+            thread_errors.append(err_msg)
+            continue
+
         seen_ids = set()
         oldest_ts = None
         cat_counts = Counter()
@@ -122,12 +138,6 @@ def fetch_dm_ranking(
         if total == 0:
             continue
 
-        title = thread.thread_title
-        if not title and thread.users:
-            title = ", ".join(u.username for u in thread.users)
-        if not title:
-            title = "不明なユーザー"
-
         reached_raw_limit = len(messages) >= msg_limit and len(seen_ids) >= msg_limit
         hit_limit = reached_raw_limit and (
             cutoff is None or (oldest_ts is not None and oldest_ts >= cutoff)
@@ -146,6 +156,9 @@ def fetch_dm_ranking(
             "video_count": cat_counts["video"],
             "call_count": cat_counts["call"],
         })
+
+    if not results and thread_errors:
+        raise RuntimeError(thread_errors[0])
 
     results.sort(key=lambda x: x["total"], reverse=True)
     return results
@@ -192,7 +205,11 @@ def index():
             except LoginRequired:
                 error = "ログインに失敗しました。アカウントのセキュリティ設定を確認してください。"
             except Exception as e:
-                error = "取得中にエラーが発生しました: {}".format(type(e).__name__)
+                detail = str(e).strip()
+                if detail:
+                    error = "取得中にエラーが発生しました: {} ({})".format(type(e).__name__, detail[:120])
+                else:
+                    error = "取得中にエラーが発生しました: {}".format(type(e).__name__)
 
     return render_template(
         "index.html",

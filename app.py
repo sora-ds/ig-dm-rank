@@ -6,6 +6,7 @@ from instagrapi import Client
 from instagrapi.exceptions import (
     BadPassword,
     ChallengeRequired,
+    ClientNeedsUpgradeError,
     LoginRequired,
     PleaseWaitFewMinutes,
     TwoFactorRequired,
@@ -51,6 +52,22 @@ def classify_message(msg):
     return None
 
 
+def login_instagram(cl, username, password, verification_code=""):
+    try:
+        if verification_code:
+            cl.login(username, password, verification_code=verification_code)
+        else:
+            cl.login(username, password)
+    except ClientNeedsUpgradeError:
+        cl.device_settings["app_version"] = "380.0.0.45.93"
+        cl.device_settings["version_code"] = "705000000"
+        cl.set_user_agent()
+        if verification_code:
+            cl.login(username, password, verification_code=verification_code)
+        else:
+            cl.login(username, password)
+
+
 def fetch_dm_ranking(
     username,
     password,
@@ -67,10 +84,7 @@ def fetch_dm_ranking(
     cl = Client()
     cl.delay_range = [0.8, 1.5]
 
-    if verification_code:
-        cl.login(username, password, verification_code=verification_code)
-    else:
-        cl.login(username, password)
+    login_instagram(cl, username, password, verification_code=verification_code)
 
     my_id = str(cl.user_id)
     now = datetime.now(timezone.utc)
@@ -202,6 +216,8 @@ def index():
                 error = "Instagram側で本人確認（チャレンジ）が要求されました。アプリ側でログイン承認してから再試行してください。"
             except PleaseWaitFewMinutes:
                 error = "アクセスが集中して一時制限がかかっています。数分おいてから試してください。"
+            except ClientNeedsUpgradeError:
+                error = "Instagram側のアプリバージョン判定に引っかかりました。instagrapiの更新または端末設定の調整が必要です。"
             except LoginRequired:
                 error = "ログインに失敗しました。アカウントのセキュリティ設定を確認してください。"
             except Exception as e:

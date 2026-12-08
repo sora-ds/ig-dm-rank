@@ -1,3 +1,4 @@
+import inspect
 import os
 import time
 from collections import Counter
@@ -68,27 +69,19 @@ def build_demo_ranking(period="1m", include_groups=False):
     return results
 
 
-def apply_modern_device(cl):
-    cl.set_device({
-        "app_version": "412.0.0.45.88",
-        "android_version": 34,
-        "android_release": "14",
-        "dpi": "480dpi",
-        "resolution": "1080x2400",
-        "manufacturer": "Google",
-        "device": "husky",
-        "model": "Pixel 8 Pro",
-        "cpu": "tensor",
-        "version_code": "825000000",
-    })
-    cl.set_user_agent()
-
-
 def get_session_path(username):
     safe_name = "".join(c for c in username if c.isalnum() or c in ("_", "."))
     if not safe_name:
         safe_name = "default_user"
     return os.path.join(SESSION_DIR, "{}.json".format(safe_name))
+
+
+def load_saved_settings(cl, session_path):
+    sig = inspect.signature(cl.load_settings)
+    if "override_app_version" in sig.parameters:
+        cl.load_settings(session_path, override_app_version=True)
+    else:
+        cl.load_settings(session_path)
 
 
 def create_authenticated_client(username, password, verification_code=""):
@@ -97,18 +90,17 @@ def create_authenticated_client(username, password, verification_code=""):
 
     cl = Client()
     cl.delay_range = [0.8, 1.5]
-    apply_modern_device(cl)
 
     if os.path.exists(session_path) and not verification_code:
         try:
-            cl.load_settings(session_path)
-            apply_modern_device(cl)
+            load_saved_settings(cl, session_path)
             cl.get_timeline_feed()
             return cl
         except Exception:
+            if os.path.exists(session_path):
+                os.remove(session_path)
             cl = Client()
             cl.delay_range = [0.8, 1.5]
-            apply_modern_device(cl)
 
     if verification_code:
         cl.login(username, password, verification_code=verification_code)
@@ -243,7 +235,7 @@ def fetch_dm_ranking(
             "me": sent_by_me,
             "other": sent_by_other,
             "my_pct": round((sent_by_me / total) * 100),
-            "other_pct": round((sent_by_other / total) * 100),
+            "other_pct": round((other_cnt / total) * 100),
             "text_count": cat_counts["text"],
             "video_count": cat_counts["video"],
             "call_count": cat_counts["call"],
@@ -296,11 +288,11 @@ def index():
             except BadPassword:
                 error = "ユーザーネームまたはパスワードが正しくありません。"
             except ChallengeRequired:
-                error = "Instagram側で本人確認メールが送信されました。メール認証コードではWEBから突破できないため、公式アプリで「自分です」を承認して数時間おいてください（クラウドサーバーIPでは制限されやすいため、下のデモモードもお試しください）。"
+                error = "Instagram側で本人確認メールが送信されました。公式アプリで「自分です」を承認して数時間おいてから試すか、下のデモモードをご利用ください。"
             except PleaseWaitFewMinutes:
                 error = "アクセスが集中して一時制限がかかっています。数時間おいてから試してください。"
             except ClientNeedsUpgradeError:
-                error = "Instagram側でログイン制限（バージョン判定）がかかっています。海外サーバーIPからのアクセスや連続ログイン時はブロックされるため、下のデモモードで動作をご確認ください。"
+                error = "Instagram側のアプリバージョン判定に引っかかりました。下のデモモードで動作をご確認ください。"
             except LoginRequired:
                 error = "ログインに失敗しました。公式アプリでセキュリティ確認を行ってから再試行してください。"
             except Exception as e:

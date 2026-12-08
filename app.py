@@ -1,3 +1,4 @@
+import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from flask import Flask, render_template, request
@@ -13,10 +14,10 @@ from instagrapi.exceptions import (
 app = Flask(__name__)
 
 PERIOD_CONFIG = {
-    "1m": {"label": "過去1か月", "days": 30, "limit": 80},
-    "6m": {"label": "過去半年", "days": 180, "limit": 160},
-    "1y": {"label": "過去1年", "days": 365, "limit": 240},
-    "all": {"label": "全期間", "days": None, "limit": 350},
+    "1m": {"label": "過去1か月", "days": 30, "limit": 1000},
+    "6m": {"label": "過去半年", "days": 180, "limit": 1000},
+    "1y": {"label": "過去1年", "days": 365, "limit": 1000},
+    "all": {"label": "全期間", "days": None, "limit": 1000},
 }
 
 
@@ -56,14 +57,15 @@ def fetch_dm_ranking(
     period="1m",
     verification_code="",
     include_groups=False,
-    thread_limit=15,
+    thread_limit=10,
 ):
     cfg = PERIOD_CONFIG.get(period, PERIOD_CONFIG["1m"])
     msg_limit = cfg["limit"]
     days = cfg["days"]
 
+    start_time = time.monotonic()
     cl = Client()
-    cl.delay_range = [1, 2]
+    cl.delay_range = [0.3, 0.7]
 
     if verification_code:
         cl.login(username, password, verification_code=verification_code)
@@ -78,6 +80,9 @@ def fetch_dm_ranking(
     results = []
 
     for thread in threads:
+        if time.monotonic() - start_time > 85:
+            break
+
         if thread.is_group and not include_groups:
             continue
 

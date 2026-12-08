@@ -147,7 +147,7 @@
 <body>
   <div class="container">
     <h1>Instagram DM Ranking</h1>
-    <p class="sub">テキストDM・動画共有・通話の回数を集計</p>
+    <p class="sub">テキストDM・動画共有・通話を集計（直近10トーク・各最大1,000件）</p>
 
     <div class="card">
       {% if error %}
@@ -192,7 +192,7 @@
         </label>
 
         <button type="submit" class="submit-btn">ランキングを集計する</button>
-        <div id="loading" class="loading">集計中...（期間が長いほど時間がかかります）</div>
+        <div id="loading" class="loading">集計中...（最大1,000件まで遡るため30〜60秒ほどかかります）</div>
       </form>
     </div>
 

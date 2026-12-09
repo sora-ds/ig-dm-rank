@@ -29,6 +29,27 @@
       padding: 18px;
       margin-bottom: 16px;
     }
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .auth-tab {
+      padding: 9px 8px;
+      border-radius: 10px;
+      border: 1px solid #374151;
+      background: #11131a;
+      color: #9ca3af;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .auth-tab.active {
+      border-color: #8b5cf6;
+      background: rgba(139, 92, 246, 0.22);
+      color: #fff;
+    }
     label.field-label { display: block; font-size: 0.85rem; color: #d1d5db; margin-bottom: 6px; }
     input[type="text"], input[type="password"] {
       width: 100%;
@@ -39,6 +60,16 @@
       color: #fff;
       font-size: 1rem;
       margin-bottom: 14px;
+    }
+    .helper {
+      font-size: 0.76rem;
+      color: #9ca3af;
+      background: #11131a;
+      border: 1px solid #2a2f3d;
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin: -6px 0 14px;
+      line-height: 1.5;
     }
     .period-grid {
       display: grid;
@@ -95,12 +126,6 @@
       cursor: pointer;
       background: #11131a;
       margin-top: 10px;
-    }
-    .note {
-      font-size: 0.76rem;
-      color: #9ca3af;
-      line-height: 1.5;
-      margin-top: 12px;
     }
     .error {
       background: #3f1d24;
@@ -183,16 +208,33 @@
       {% endif %}
 
       <form method="POST" onsubmit="document.getElementById('loading').style.display='block';">
-        <label class="field-label">ユーザーネーム</label>
-        <input type="text" name="username" value="{{ username }}" placeholder="example_id">
+        <input type="hidden" name="auth_mode" id="auth_mode" value="{{ auth_mode }}">
 
-        <label class="field-label">パスワード</label>
-        <input type="password" name="password" placeholder="••••••••">
+        <div class="auth-tabs">
+          <button type="button" id="tab-session" class="auth-tab {% if auth_mode == 'session' %}active{% endif %}" onclick="switchAuth('session')">Cookie (推奨)</button>
+          <button type="button" id="tab-password" class="auth-tab {% if auth_mode == 'password' %}active{% endif %}" onclick="switchAuth('password')">ID・パスワード</button>
+        </div>
 
-        {% if need_2fa %}
-          <label class="field-label">2段階認証コード（6桁）</label>
-          <input type="text" name="verification_code" placeholder="123456">
-        {% endif %}
+        <div id="panel-session" style="{% if auth_mode != 'session' %}display:none;{% endif %}">
+          <label class="field-label">ブラウザの sessionid</label>
+          <input type="password" name="sessionid" value="{{ sessionid }}" placeholder="例: 12345678%3Aabcdef...">
+          <div class="helper">
+            取得手順: PCブラウザで instagram.com にログイン → <b>F12</b> → <b>Application（アプリケーション）</b> → <b>Cookies</b> → <b>https://www.instagram.com</b> → <b>sessionid</b> の値をコピー
+          </div>
+        </div>
+
+        <div id="panel-password" style="{% if auth_mode != 'password' %}display:none;{% endif %}">
+          <label class="field-label">ユーザーネーム</label>
+          <input type="text" name="username" value="{{ username }}" placeholder="example_id">
+
+          <label class="field-label">パスワード</label>
+          <input type="password" name="password" placeholder="••••••••">
+
+          {% if need_2fa %}
+            <label class="field-label">2段階認証コード（6桁）</label>
+            <input type="text" name="verification_code" placeholder="123456">
+          {% endif %}
+        </div>
 
         <label class="field-label">集計する期間</label>
         <div class="period-grid">
@@ -222,7 +264,6 @@
         <button type="submit" name="action" value="login" class="submit-btn">ランキングを集計する</button>
         <button type="submit" name="action" value="demo" class="demo-btn" formnovalidate>デモデータで動きを見る（ログイン不要）</button>
         <div id="loading" class="loading">処理中...</div>
-        <p class="note">※公開サーバー（海外IP）からのログインはInstagram側のセキュリティ制限で弾かれる場合があります。動作確認や共有時はデモボタンをご利用ください。</p>
       </form>
     </div>
 
@@ -263,5 +304,14 @@
       </div>
     {% endif %}
   </div>
+  <script>
+    function switchAuth(mode) {
+      document.getElementById('auth_mode').value = mode;
+      document.getElementById('tab-session').classList.toggle('active', mode === 'session');
+      document.getElementById('tab-password').classList.toggle('active', mode === 'password');
+      document.getElementById('panel-session').style.display = mode === 'session' ? 'block' : 'none';
+      document.getElementById('panel-password').style.display = mode === 'password' ? 'block' : 'none';
+    }
+  </script>
 </body>
 </html>

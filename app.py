@@ -1,6 +1,7 @@
 import inspect
 import os
 import time
+import urllib.parse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from flask import Flask, render_template, request
@@ -60,7 +61,7 @@ def build_demo_ranking(period="1m", include_groups=False):
             "me": me_cnt,
             "other": other_cnt,
             "my_pct": round((me_cnt / total) * 100),
-            "other_pct": round((sent_by_other / total) * 100),
+            "other_pct": round((other_cnt / total) * 100),
             "text_count": text_cnt,
             "video_count": video_cnt,
             "call_count": call_cnt,
@@ -69,8 +70,8 @@ def build_demo_ranking(period="1m", include_groups=False):
     return results
 
 
-def get_session_path(username):
-    safe_name = "".join(c for c in username if c.isalnum() or c in ("_", "."))
+def get_session_path(key):
+    safe_name = "".join(c for c in str(key) if c.isalnum() or c in ("_", "."))
     if not safe_name:
         safe_name = "default_user"
     return os.path.join(SESSION_DIR, "{}.json".format(safe_name))
@@ -82,6 +83,17 @@ def load_saved_settings(cl, session_path):
         cl.load_settings(session_path, override_app_version=True)
     else:
         cl.load_settings(session_path)
+
+
+def create_client_by_sessionid(sessionid):
+    os.makedirs(SESSION_DIR, exist_ok=True)
+    clean_sid = urllib.parse.unquote(sessionid.strip())
+    cl = Client()
+    cl.delay_range = [0.8, 1.5]
+    cl.login_by_sessionid(clean_sid)
+    user_key = cl.user_id or "session_user"
+    cl.dump_settings(get_session_path(user_key))
+    return cl
 
 
 def create_authenticated_client(username, password, verification_code=""):
@@ -142,8 +154,10 @@ def classify_message(msg):
 
 
 def fetch_dm_ranking(
-    username,
-    password,
+    auth_mode="session",
+    sessionid="",
+    username="",
+    password="",
     period="1m",
     verification_code="",
     include_groups=False,
@@ -154,7 +168,10 @@ def fetch_dm_ranking(
     days = cfg["days"]
 
     start_time = time.monotonic()
-    cl = create_authenticated_client(username, password, verification_code=verification_code)
+    if auth_mode == "session":
+        cl = create_client_by_sessionid(sessionid)
+    else:
+        cl = create_authenticated_client(username, password, verification_code=verification_code)
 
     my_id = str(cl.user_id)
     now = datetime.now(timezone.utc)
@@ -254,12 +271,16 @@ def index():
     error = None
     need_2fa = False
     is_demo = False
+    auth_mode = "session"
+    sessionid = ""
     username = ""
     include_groups = False
     period = "1m"
 
     if request.method == "POST":
         action = request.form.get("action", "login")
+        auth_mode = request.form.get("auth_mode", "session")
+        sessionid = request.form.get("sessionid", "").strip()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         verification_code = request.form.get("verification_code", "").strip()
@@ -271,11 +292,15 @@ def index():
         if action == "demo":
             is_demo = True
             ranking = build_demo_ranking(period=period, include_groups=include_groups)
-        elif not username or not password:
+        elif auth_mode == "session" and not sessionid:
+            error = "ブラウザの sessionid を貼り付けてください。"
+        elif auth_mode == "password" and (not username or not password):
             error = "ユーザーネームとパスワードを入力してください。"
         else:
             try:
                 ranking = fetch_dm_ranking(
+                    auth_mode=auth_mode,
+                    sessionid=sessionid,
                     username=username,
                     password=password,
                     period=period,
@@ -288,13 +313,13 @@ def index():
             except BadPassword:
                 error = "ユーザーネームまたはパスワードが正しくありません。"
             except ChallengeRequired:
-                error = "Instagram側で本人確認メールが送信されました。公式アプリで「自分です」を承認して数時間おいてから試すか、下のデモモードをご利用ください。"
+                error = "Instagram側で本人確認が要求されました。公式アプリで「自分です」を承認するか、Cookie (sessionid) 方式をお試しください。"
             except PleaseWaitFewMinutes:
                 error = "アクセスが集中して一時制限がかかっています。数時間おいてから試してください。"
             except ClientNeedsUpgradeError:
-                error = "Instagram側のアプリバージョン判定に引っかかりました。下のデモモードで動作をご確認ください。"
+                error = "ID・パスワード方式はInstagram側のアプリバージョン判定でブロックされています。「Cookie (sessionid)」タブに切り替えてお試しください。"
             except LoginRequired:
-                error = "ログインに失敗しました。公式アプリでセキュリティ確認を行ってから再試行してください。"
+                error = "セッションが無効か期限切れです。ブラウザでInstagramを再読み込みし、最新の sessionid を貼り直してください。"
             except Exception as e:
                 detail = str(e).strip()
                 if detail:
@@ -308,6 +333,8 @@ def index():
         error=error,
         need_2fa=need_2fa,
         is_demo=is_demo,
+        auth_mode=auth_mode,
+        sessionid=sessionid,
         username=username,
         include_groups=include_groups,
         period=period,
